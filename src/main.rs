@@ -21,6 +21,10 @@ fn main() {
     }
 }
 
+fn output_stem<'a>(name: Option<&'a str>, source: Option<&'a Path>) -> &'a str {
+    name.or_else(|| source?.file_stem()?.to_str()).unwrap_or("schema")
+}
+
 fn run() -> Result<()> {
     let args = Args::parse();
 
@@ -51,6 +55,18 @@ fn run() -> Result<()> {
     };
 
     let multi_file = inputs.len() > 1;
+    if args.output.is_some() && multi_file {
+        // Check the entire batch before writing the first file.
+        let mut paths = std::collections::HashSet::new();
+        for (_, _, source) in &inputs {
+            let stem = output_stem(args.name.as_deref(), source.as_deref());
+            for (enabled, ext) in [(gen_ts, "ts"), (gen_zod, "zod.ts"), (gen_prisma, "prisma")] {
+                if enabled && !paths.insert(format!("{stem}.{ext}")) {
+                    anyhow::bail!("Multiple inputs would overwrite {stem}.{ext}");
+                }
+            }
+        }
+    }
 
     for (json_content, root_name, source_path) in &inputs {
         let start = Instant::now();
@@ -94,16 +110,7 @@ fn run() -> Result<()> {
             std::fs::create_dir_all(output_dir)
                 .with_context(|| format!("Failed to create directory '{}'", output_dir.display()))?;
 
-            let base_name = args
-                .name
-                .as_deref()
-                .or_else(|| {
-                    source_path
-                        .as_ref()
-                        .and_then(|p| p.file_stem())
-                        .and_then(|s| s.to_str())
-                })
-                .unwrap_or("schema");
+            let base_name = output_stem(args.name.as_deref(), source_path.as_deref());
 
             for (name, content, ext) in &outputs {
                 let file_path = output_dir.join(format!("{}.{}", base_name, ext));
